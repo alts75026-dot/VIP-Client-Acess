@@ -5,6 +5,25 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
+/** TradeLocker account as displayed in the dashboard. */
+interface DashboardTLAccount {
+  id: string;
+  challengeSize: string;
+  login: string;
+  server: string;
+  platform: string;
+  accountType: string;
+  status: string;
+  createdAt: string;
+  accountId: string;
+  challenge: {
+    market: string;
+    steps: string;
+    capitalSize: string;
+    status: string;
+  } | null;
+}
+
 interface Signal {
   id: string;
   asset: string;
@@ -32,7 +51,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const [balance, setBalance] = useState(124560.85);
 
   // Sidebar navigation states
-  const [activeTab, setActiveTab] = useState<'terminal' | 'signals' | 'positions' | 'security' | 'settings'>('terminal');
+  const [activeTab, setActiveTab] = useState<'terminal' | 'signals' | 'positions' | 'security' | 'settings' | 'trading-accounts'>('terminal');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [clientFilter, setClientFilter] = useState<'all' | 'active' | 'inactive'>('all');
@@ -52,6 +71,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
 
   const [tradeAlert, setTradeAlert] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  // TradeLocker accounts state
+  const [tlAccounts, setTlAccounts] = useState<DashboardTLAccount[]>([]);
+  const [tlLoading, setTlLoading] = useState(false);
+  const [tlError, setTlError] = useState<string | null>(null);
 
   // Active positions loaded from Supabase or LocalStorage
   const [positions, setPositions] = useState<Position[]>([]);
@@ -144,6 +168,34 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
     initData();
   }, []);
+
+  // Fetch TradeLocker accounts when the Trading Accounts tab is active
+  useEffect(() => {
+    if (activeTab !== 'trading-accounts') return;
+    if (!currentUser?.email) return;
+
+    const fetchTLAccounts = async () => {
+      setTlLoading(true);
+      setTlError(null);
+      try {
+        const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+        const res = await fetch(`${backendUrl}/api/tradelocker/accounts/${encodeURIComponent(currentUser.email)}`);
+        const data = await res.json();
+        if (data.success && Array.isArray(data.accounts)) {
+          setTlAccounts(data.accounts);
+        } else {
+          setTlAccounts([]);
+        }
+      } catch (err) {
+        console.error('Failed to fetch TradeLocker accounts:', err);
+        setTlError('Unable to load trading accounts. Please try again.');
+      } finally {
+        setTlLoading(false);
+      }
+    };
+
+    fetchTLAccounts();
+  }, [activeTab, currentUser?.email]);
 
 
 
@@ -462,6 +514,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
 
       </div>
+
+      {/* Quick link to Trading Accounts tab */}
+      <div style={{ marginTop: '24px' }}>
+        <button
+          className="btn-card-action primary"
+          onClick={() => setActiveTab('trading-accounts')}
+          style={{ padding: '12px 28px' }}
+        >
+          📊 View Trading Accounts
+        </button>
+      </div>
     </div>
   );
 
@@ -660,6 +723,174 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
   const planLabel = 'Alt-mash personal Member';
 
+  // --- Open TradeLocker handler ---
+  const handleOpenTradeLocker = async (account: DashboardTLAccount) => {
+    try {
+      const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+      const res = await fetch(`${backendUrl}/api/tradelocker/login-url/${encodeURIComponent(account.id)}`);
+      const data = await res.json();
+      if (data.success && data.loginUrl) {
+        window.open(data.loginUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        // Fallback: open the main TradeLocker site
+        window.open('https://app.tradelocker.com', '_blank', 'noopener,noreferrer');
+      }
+    } catch {
+      window.open('https://app.tradelocker.com', '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  // --- Trading Accounts Tab Renderer ---
+  const renderTradingAccounts = () => {
+    // Loading state
+    if (tlLoading) {
+      return (
+        <div className="tab-pane fade-in">
+          <div className="trading-accounts-header">
+            <h2>Trading Accounts</h2>
+            <p>Loading your TradeLocker accounts...</p>
+          </div>
+          <div className="tl-skeleton-grid">
+            {[1, 2].map((i) => (
+              <div className="tl-skeleton-card" key={i}>
+                <div className="tl-skeleton-line w60"></div>
+                <div className="tl-skeleton-line tall w100"></div>
+                <div className="tl-skeleton-line w80"></div>
+                <div className="tl-skeleton-line w40"></div>
+                <div className="tl-skeleton-line w60"></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // Error state
+    if (tlError) {
+      return (
+        <div className="tab-pane fade-in">
+          <div className="trading-accounts-header">
+            <h2>Trading Accounts</h2>
+          </div>
+          <div className="alert error" style={{ margin: '16px 0' }}>
+            <span>{tlError}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // Empty state
+    if (tlAccounts.length === 0) {
+      return (
+        <div className="tab-pane fade-in">
+          <div className="trading-accounts-header">
+            <h2>Trading Accounts</h2>
+            <p>Your provisioned trading accounts will appear here.</p>
+          </div>
+          <div className="tl-empty-state">
+            <div className="tl-empty-icon">📈</div>
+            <div className="tl-empty-title">No Trading Accounts Yet</div>
+            <div className="tl-empty-desc">
+              Purchase a trading challenge to get started. Once payment is confirmed,
+              your TradeLocker account will be automatically created.
+            </div>
+            <button className="btn-purchase-empty" onClick={() => setShowPurchaseModal(true)}>
+              🚀 Purchase Your First Challenge
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // Accounts list
+    return (
+      <div className="tab-pane fade-in">
+        <div className="trading-accounts-header">
+          <h2>Trading Accounts</h2>
+          <p>Manage your TradeLocker trading accounts below.</p>
+        </div>
+
+        <div className="tl-accounts-grid">
+          {tlAccounts.map((acc) => (
+            <div className="tl-account-card" key={acc.id}>
+              {/* Card Header */}
+              <div className="tl-card-header">
+                <div className="tl-card-platform">
+                  <div className="tl-platform-icon">📊</div>
+                  <div>
+                    <div className="tl-platform-name">{acc.platform}</div>
+                    <div className="tl-challenge-label">{acc.challengeSize} Challenge</div>
+                  </div>
+                </div>
+                <span className={`tl-status-badge ${acc.status}`}>
+                  {acc.status === 'active' && 'Active'}
+                  {acc.status === 'breached' && 'Breached'}
+                  {acc.status === 'passed' && 'Passed'}
+                  {acc.status === 'suspended' && 'Suspended'}
+                  {acc.status === 'provisioning_failed' && 'Pending'}
+                  {!['active', 'breached', 'passed', 'suspended', 'provisioning_failed'].includes(acc.status) && acc.status}
+                </span>
+              </div>
+
+              {/* Card Body — Credential Info */}
+              <div className="tl-card-body">
+                <div className="tl-info-grid">
+                  <div className="tl-info-item">
+                    <span className="tl-info-label">Account Number</span>
+                    <span className="tl-info-value gold">#{acc.login}</span>
+                  </div>
+                  <div className="tl-info-item">
+                    <span className="tl-info-label">Server</span>
+                    <span className="tl-info-value">{acc.server}</span>
+                  </div>
+                  <div className="tl-info-item">
+                    <span className="tl-info-label">Account Type</span>
+                    <span className="tl-info-value">{acc.accountType}</span>
+                  </div>
+                  <div className="tl-info-item">
+                    <span className="tl-info-label">Challenge Size</span>
+                    <span className="tl-info-value gold">{acc.challengeSize}</span>
+                  </div>
+                  {acc.challenge && (
+                    <>
+                      <div className="tl-info-item">
+                        <span className="tl-info-label">Market</span>
+                        <span className="tl-info-value">{acc.challenge.market}</span>
+                      </div>
+                      <div className="tl-info-item">
+                        <span className="tl-info-label">Steps</span>
+                        <span className="tl-info-value">{acc.challenge.steps}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Card Footer */}
+              <div className="tl-card-footer">
+                <span className="tl-created-date">
+                  Created {new Date(acc.createdAt).toLocaleDateString('en-US', {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })}
+                </span>
+                <button
+                  className="btn-open-tradelocker"
+                  onClick={() => handleOpenTradeLocker(acc)}
+                  id={`open-tl-${acc.id}`}
+                >
+                  <span className="tl-btn-icon">🔗</span>
+                  <span className="tl-btn-text">Open TradeLocker</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
   const renderPurchaseModal = () => {
     let price = '$229.00';
     if (modalCapital === '$10,000') price = '$99.00';
@@ -799,8 +1030,34 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
               <button
                 className="btn-modal-checkout"
-                onClick={() => {
-                  alert(`Challenge Purchase Initiated! Config: ${modalMarket} - ${modalSteps} - ${modalCapital}`);
+                onClick={async () => {
+                  try {
+                    const backendUrl = import.meta.env.VITE_BACKEND_URL || '';
+                    const res = await fetch(`${backendUrl}/api/stripe/create-checkout`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        email: currentUser?.email || '',
+                        firstName: currentUser?.firstName || '',
+                        lastName: currentUser?.lastName || '',
+                        phone: currentUser?.phone || '',
+                        market: modalMarket,
+                        steps: modalSteps,
+                        accountType: modalType,
+                        capitalSize: modalCapital,
+                      }),
+                    });
+                    const data = await res.json();
+                    if (data.success && data.url) {
+                      // Redirect to Stripe Checkout
+                      window.location.href = data.url;
+                    } else {
+                      alert(`Payment setup failed: ${data.message || 'Unknown error'}. Please try again.`);
+                    }
+                  } catch (err) {
+                    console.error('Failed to create checkout session:', err);
+                    alert('Failed to initiate payment. Please check your connection and try again.');
+                  }
                   setShowPurchaseModal(false);
                 }}
               >
@@ -853,6 +1110,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           </button>
 
           <button
+            className={`nav-item ${activeTab === 'trading-accounts' ? 'active' : ''}`}
+            onClick={() => setActiveTab('trading-accounts')}
+          >
+            <span className="nav-icon">📊</span>
+            <span className="nav-text">Trading Accounts</span>
+          </button>
+
+          <button
             className={`nav-item ${activeTab === 'security' ? 'active' : ''}`}
             onClick={() => setActiveTab('security')}
           >
@@ -892,6 +1157,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           
           <div className="top-bar-tab-title" key={activeTab}>
             {activeTab === 'terminal' && 'Client Area'}
+            {activeTab === 'trading-accounts' && 'Trading Accounts'}
             {activeTab === 'signals' && 'Account Buy'}
             {activeTab === 'positions' && 'My Active Positions'}
             {activeTab === 'security' && 'Account Security'}
@@ -926,6 +1192,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
         {/* Content Pane */}
         <div className="dash-content-area">
           {activeTab === 'terminal' && renderTerminal()}
+          {activeTab === 'trading-accounts' && renderTradingAccounts()}
           {activeTab === 'signals' && renderSignals()}
           {activeTab === 'positions' && renderPositions()}
           {activeTab === 'security' && renderSecurity()}

@@ -1,0 +1,130 @@
+// =============================================================================
+// Prisma Schema — Alt-Mash Trader VIP Portal
+// =============================================================================
+// Database models for Users, Challenges, Orders, and TradeLocker Accounts.
+// Run: npx prisma generate    → Generate the Prisma client
+// Run: npx prisma db push     → Push schema to database
+// Run: npx prisma migrate dev → Create migration files
+// =============================================================================
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// User — Registered platform users
+// ---------------------------------------------------------------------------
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  firstName String?  @map("first_name")
+  lastName  String?  @map("last_name")
+  phone     String?
+  password  String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt      @map("updated_at")
+
+  // Relations
+  challenges          Challenge[]
+  orders              Order[]
+  tradeLockerAccounts TradeLockerAccount[]
+
+  @@map("users")
+}
+
+// ---------------------------------------------------------------------------
+// Challenge — A trading challenge purchased by a user
+// ---------------------------------------------------------------------------
+model Challenge {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  market      String                          // "Forex" | "Futures"
+  steps       String                          // "Instant" | "1 Step" | "2 Step" | "3 Step" | "Crypto"
+  accountType String   @map("account_type")   // "Standard" | "Pro"
+  capitalSize String   @map("capital_size")   // "$10,000" | "$25,000" | "$50,000" | "$100,000"
+  price       Decimal  @db.Decimal(10, 2)     // Price paid in USD
+
+  // pending → active (payment success) → completed/failed/breached
+  status      String   @default("pending")
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt      @map("updated_at")
+
+  // Relations
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order              Order?
+  tradeLockerAccount TradeLockerAccount?
+
+  @@index([userId])
+  @@index([status])
+  @@map("challenges")
+}
+
+// ---------------------------------------------------------------------------
+// Order — Stripe payment record tied to a Challenge
+// ---------------------------------------------------------------------------
+model Order {
+  id                String   @id @default(cuid())
+  challengeId       String   @unique @map("challenge_id")
+  stripePaymentId   String   @unique @map("stripe_payment_id")    // Stripe Payment Intent or Checkout Session ID
+  stripeCustomerId  String?  @map("stripe_customer_id")
+  amount            Decimal  @db.Decimal(10, 2)
+  currency          String   @default("usd")
+
+  // pending → succeeded → refunded / failed
+  status            String   @default("pending")
+
+  stripeEventId     String?  @map("stripe_event_id")              // Webhook event ID for idempotency
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  // Relations
+  challenge         Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  // Direct relation to user via challenge
+  userId            String   @map("user_id")
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([stripePaymentId])
+  @@index([userId])
+  @@map("orders")
+}
+
+// ---------------------------------------------------------------------------
+// TradeLockerAccount — Provisioned trading account on TradeLocker
+// ---------------------------------------------------------------------------
+model TradeLockerAccount {
+  id                  String   @id @default(cuid())
+  challengeId         String   @unique @map("challenge_id")
+  userId              String   @map("user_id")
+
+  tradeLockerUserId   String   @map("tradelocker_user_id")       // TL's internal user ID
+  accountId           String   @map("account_id")                 // TL trading account ID
+  login               String                                      // Login number shown to user
+  password            String?                                     // Initial TL password (should be encrypted in prod)
+  server              String                                      // TL server name
+  accountType         String   @map("account_type")               // "Standard" | "Pro"
+  challengeSize       String   @map("challenge_size")             // "$25,000" etc.
+  platform            String   @default("TradeLocker")
+
+  // active → suspended → breached → passed
+  status              String   @default("active")
+
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt      @map("updated_at")
+
+  // Relations
+  challenge           Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tradeLockerUserId])
+  @@index([status])
+  @@map("tradelocker_accounts")
+}
